@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.shiishiji.vpn-buddy",
+  "name": "VPN Buddy",
+  "version": "0.1.0",
+  "author": "Shiishiji",
+  "license": "MIT",
+  "description": "Manage NetworkManager VPN profiles and connect using your password manager.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "VPN Buddy",
+    "description": "Import OpenVPN profiles and switch individual VPN tunnels.",
+    "category": "Network",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
