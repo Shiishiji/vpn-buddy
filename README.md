@@ -6,6 +6,19 @@ KeePassXC, Secret Service or 1Password.
 
 [llms.txt](llms.txt) is a short documentation index for AI assistants.
 
+## Preview
+
+![VPN Buddy in the Omarchy bar, showing one connected and one disconnected OpenVPN profile](preview.png)
+
+<details>
+<summary>Watch the 9-second demo</summary>
+
+![VPN Buddy connects a VPN, shows its tunnel details, then tests network reachability](assets/demo.gif)
+
+The demo uses sample profiles and simulated network test results.
+
+</details>
+
 ## Install
 
 ```sh
