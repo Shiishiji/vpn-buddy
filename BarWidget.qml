@@ -24,6 +24,11 @@ Ui.BarWidget {
   property string provider: "networkmanager"
   property bool managing: false
   property var removalTarget: null
+  property string diagnosticPage: ""
+  property var diagnosticProfile: null
+  property var details: null
+  property var network: null
+  readonly property bool showingProfiles: diagnosticPage === "" && editingUuid === "" && removalTarget === null
   readonly property bool connected: profiles.some(profile => profile.state === "activated")
   readonly property bool connecting: actionName === "up" || profiles.some(profile => profile.state === "activating")
   readonly property bool disconnecting: actionName === "down" || profiles.some(profile => profile.state === "deactivating")
@@ -52,6 +57,24 @@ Ui.BarWidget {
     editingUuid = profile.uuid
     provider = profile.provider === "invalid" ? "networkmanager" : profile.provider
     reference.text = profile.reference
+  }
+
+  function showDetails(profile) {
+    diagnosticProfile = profile
+    details = null
+    diagnosticPage = "details"
+    runAction(["details", profile.uuid])
+  }
+
+  function testNetwork() {
+    network = null
+    diagnosticPage = "network"
+    runAction(["test-network"])
+  }
+
+  function routeText(route) {
+    if (!route.device) return strings.t("noRoute")
+    return route.gateway ? strings.t("routeVia").arg(route.device).arg(route.gateway) : route.device
   }
 
   function result(text) {
@@ -83,6 +106,7 @@ Ui.BarWidget {
   }
 
   Component.onCompleted: refresh()
+  onDiagnosticPageChanged: diagnosticsScroll.contentY = 0
   onPopupOpenChanged: {
     if (popupOpen) {
       refresh()
@@ -111,8 +135,15 @@ Ui.BarWidget {
     stdout: StdioCollector { id: listResult }
     onExited: function() {
       const reply = root.result(listResult.text)
+      const selectedUuid = root.diagnosticProfile ? root.diagnosticProfile.uuid : ""
+      const previous = root.profiles.find(profile => profile.uuid === selectedUuid)
       root.listError = reply.ok ? "" : reply.error
       root.profiles = reply.ok ? reply.profiles : []
+      const current = root.profiles.find(profile => profile.uuid === selectedUuid)
+      if (reply.ok && root.popupOpen && root.diagnosticPage === "details" && !root.busy &&
+          (current && current.state) !== (previous && previous.state)) {
+        root.showDetails(root.diagnosticProfile)
+      }
     }
   }
 
@@ -132,6 +163,10 @@ Ui.BarWidget {
         root.removalTarget = null
         root.actionError = reply.warning || ""
         root.messageKey = "deleted"
+      } else if (root.actionName === "details") {
+        root.details = reply.details
+      } else if (root.actionName === "test-network") {
+        root.network = reply.network
       }
       root.actionName = ""
       root.actionUuid = ""
@@ -161,6 +196,26 @@ Ui.BarWidget {
     focusable: true
   }
 
+  component DiagnosticField: ColumnLayout {
+    id: field
+    property string title
+    property string value
+    Layout.fillWidth: true
+    visible: value !== ""
+    spacing: 0
+
+    Label {
+      Layout.fillWidth: true
+      text: field.title
+      font.bold: true
+    }
+    Label {
+      Layout.fillWidth: true
+      text: field.value
+      wrapMode: Text.Wrap
+    }
+  }
+
   Ui.PopupCard {
     id: popup
     anchorItem: root
@@ -171,6 +226,7 @@ Ui.BarWidget {
     contentHeight: popup.fittedContentHeight(content.implicitHeight, Commons.Style.space(520))
 
     Flickable {
+      id: diagnosticsScroll
       anchors.fill: parent
       clip: true
       contentWidth: width
@@ -187,13 +243,28 @@ Ui.BarWidget {
           Layout.fillWidth: true
           Label {
             Layout.fillWidth: true
-            text: strings.t("title")
+            text: strings.t(root.diagnosticPage === "network" ? "networkTest" :
+                            root.diagnosticPage === "details" ? "details" : "title")
             font.pixelSize: Commons.Style.font.heading
             font.bold: true
           }
           ActionButton {
-            visible: root.editingUuid === "" && !root.removalTarget &&
-                     (root.managing || root.profiles.length > 0)
+            visible: root.diagnosticPage !== ""
+            text: strings.t("back")
+            enabled: !root.busy
+            onClicked: {
+              root.diagnosticPage = ""
+              root.actionError = ""
+            }
+          }
+          ActionButton {
+            visible: root.showingProfiles && !root.managing
+            text: strings.t("networkTest")
+            enabled: !root.busy
+            onClicked: root.testNetwork()
+          }
+          ActionButton {
+            visible: root.showingProfiles && (root.managing || root.profiles.length > 0)
             text: strings.t(root.managing ? "done" : "manage")
             enabled: !root.busy
             onClicked: {
@@ -203,7 +274,7 @@ Ui.BarWidget {
             }
           }
           ActionButton {
-            visible: !root.managing && root.editingUuid === ""
+            visible: root.showingProfiles && !root.managing
             text: strings.t("import")
             enabled: !root.busy
             onClicked: filePicker.open()
@@ -224,13 +295,14 @@ Ui.BarWidget {
             }
             if (root.busy) return strings.t("working." + root.actionName)
             if (root.messageKey) return strings.t(root.messageKey)
-            if (root.profiles.length === 0) return strings.t(listing.running ? "loading" : "empty")
+            if (root.showingProfiles && root.profiles.length === 0)
+              return strings.t(listing.running ? "loading" : "empty")
             return ""
           }
         }
 
         Repeater {
-          model: root.editingUuid === "" && !root.removalTarget ? root.profiles : []
+          model: root.showingProfiles ? root.profiles : []
           delegate: RowLayout {
             id: row
             required property var modelData
@@ -243,6 +315,12 @@ Ui.BarWidget {
             readonly property bool isTransitioning: isConnecting || isDisconnecting
             Layout.fillWidth: true
 
+            Rectangle {
+              implicitWidth: Commons.Style.space(8)
+              implicitHeight: implicitWidth
+              radius: width / 2
+              color: row.isTransitioning ? "#dfa73c" : row.isActive ? "#38b779" : "#df5f66"
+            }
             ColumnLayout {
               Layout.fillWidth: true
               spacing: 0
@@ -260,6 +338,13 @@ Ui.BarWidget {
                   strings.t(row.isConnecting ? "working.up" : row.isDisconnecting ? "working.down" :
                             row.isActive ? "connected" : "disconnected"))
               }
+            }
+            ActionButton {
+              visible: !root.managing
+              iconText: "󰋽"
+              tooltipText: strings.t("details")
+              enabled: !root.busy
+              onClicked: root.showDetails(row.modelData)
             }
             ActionButton {
               visible: !root.managing && row.modelData.openvpn
@@ -299,6 +384,85 @@ Ui.BarWidget {
                 root.removalTarget = row.modelData
               }
             }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          visible: root.diagnosticPage === "details"
+          spacing: Commons.Style.spacing.rowGap
+
+          Label {
+            Layout.fillWidth: true
+            font.bold: true
+            wrapMode: Text.Wrap
+            text: root.diagnosticProfile ? root.diagnosticProfile.name : ""
+          }
+          Label {
+            Layout.fillWidth: true
+            visible: !!root.details && !root.details.active
+            text: strings.t("noTunnel")
+          }
+          ColumnLayout {
+            id: tunnelDetails
+            readonly property var snapshot: root.details && root.details.active ? root.details : null
+            Layout.fillWidth: true
+            visible: snapshot !== null
+            DiagnosticField { title: strings.t("endpoint"); value: tunnelDetails.snapshot ? tunnelDetails.snapshot.endpoint : "" }
+            DiagnosticField { title: strings.t("tunnel"); value: tunnelDetails.snapshot ? tunnelDetails.snapshot.interface : "" }
+            DiagnosticField { title: strings.t("addresses"); value: tunnelDetails.snapshot ? tunnelDetails.snapshot.addresses.join(", ") : "" }
+            DiagnosticField { title: strings.t("gateway"); value: tunnelDetails.snapshot ? tunnelDetails.snapshot.gateway.join(", ") : "" }
+            DiagnosticField { title: strings.t("dns"); value: tunnelDetails.snapshot ? tunnelDetails.snapshot.dns.join(", ") : "" }
+            DiagnosticField { title: strings.t("domains"); value: tunnelDetails.snapshot ? tunnelDetails.snapshot.domains.join(", ") : "" }
+            DiagnosticField {
+              title: strings.t("publicIpv4")
+              value: tunnelDetails.snapshot ? root.routeText(tunnelDetails.snapshot.publicRoutes.ipv4) : ""
+            }
+            DiagnosticField {
+              title: strings.t("publicIpv6")
+              value: tunnelDetails.snapshot ? root.routeText(tunnelDetails.snapshot.publicRoutes.ipv6) : ""
+            }
+            DiagnosticField { title: strings.t("tunnelRoutes"); value: tunnelDetails.snapshot ? tunnelDetails.snapshot.routes.join("\n") : "" }
+          }
+          ActionButton {
+            text: strings.t("refreshDetails")
+            enabled: !root.busy
+            onClicked: root.showDetails(root.diagnosticProfile)
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          visible: root.diagnosticPage === "network"
+          spacing: Commons.Style.spacing.rowGap
+
+          Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: strings.t("networkTestHint")
+          }
+          DiagnosticField {
+            title: strings.t("publicIpv4")
+            value: root.network ? root.routeText(root.network.routes.ipv4) : ""
+          }
+          DiagnosticField {
+            title: strings.t("publicIpv6")
+            value: root.network ? root.routeText(root.network.routes.ipv6) : ""
+          }
+          Repeater {
+            model: root.network ? root.network.checks : []
+            delegate: DiagnosticField {
+              required property var modelData
+              title: modelData.name
+              value: modelData.result === "http"
+                ? strings.t("test.http").arg(modelData.status).arg(Commons.I18n.formatNumber(modelData.ms))
+                : strings.t("test." + modelData.result)
+            }
+          }
+          ActionButton {
+            text: strings.t("testAgain")
+            enabled: !root.busy
+            onClicked: root.testNetwork()
           }
         }
 

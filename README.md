@@ -11,7 +11,8 @@ omarchy plugin add https://github.com/Shiishiji/vpn-buddy.git --enable
 ```
 
 Requires Omarchy 4.6 or later (tested on 4.6.1), Python 3, and a running
-NetworkManager with `nmcli`. For `.ovpn` import and OpenVPN, install
+NetworkManager with `nmcli`. Network diagnostics use `ip` (`iproute2`) and
+HTTPS tests use `curl`. For `.ovpn` import and OpenVPN, install
 `networkmanager-openvpn`. Optional providers require `keepassxc` and `libsodium`,
 `libsecret` (`secret-tool`), or the 1Password CLI (`op`), respectively. VPN Buddy
 uses your desktop's existing NetworkManager permissions.
@@ -21,6 +22,14 @@ uses your desktop's existing NetworkManager permissions.
 - Click the bar icon to open the VPN list. Connect or disconnect each profile
   individually. Other tunnels are left alone; which routes and DNS settings take
   precedence is determined by the profiles and NetworkManager.
+- The dot beside each profile shows whether it is connected (green),
+  disconnected (red), or connecting or disconnecting (amber). Its info button
+  shows the configured OpenVPN endpoint and the active tunnel's interface,
+  addresses, DNS, and routes.
+- **Test network** shows which interfaces Linux chooses for public IPv4 and
+  IPv6 and sends HTTPS HEAD requests to Cloudflare, Google, and Quad9 on demand.
+  The Cloudflare probe uses a fixed IPv4 address to test connectivity without a
+  DNS lookup. Results report reachability and elapsed time, not bandwidth.
 - **Import .ovpn** creates a NetworkManager profile for the current user without
   connecting. Keep separately referenced certificates and keys at their
   original paths. If the file contains embedded keys or certificates, use a

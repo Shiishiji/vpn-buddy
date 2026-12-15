@@ -15,6 +15,7 @@ import tempfile
 from urllib.parse import unquote, urlsplit
 
 from keepassxc import KeePassError, open_client
+from network import public_routes, test_network, tunnel_interface
 
 
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "vpn-buddy"
@@ -178,6 +179,45 @@ def get_type(uuid):
     raise BuddyError("profile")
 
 
+def vpn_details(uuid):
+    kind = get_type(uuid)
+    fields = (
+        "GENERAL.IP-IFACE",
+        "IP4.ADDRESS", "IP4.GATEWAY", "IP4.ROUTE", "IP4.DNS", "IP4.DOMAIN",
+        "IP6.ADDRESS", "IP6.GATEWAY", "IP6.ROUTE", "IP6.DNS", "IP6.DOMAIN",
+    )
+    if uuid not in nm("-t", "-f", "UUID", "connection", "show", "--active").splitlines():
+        return {"details": {"active": False}}
+    output = nm("-t", "--escape", "no", "-f", ",".join(fields), "connection",
+                "show", "--active", "uuid", uuid, error="details")
+    values = {}
+    for line in output.splitlines():
+        key, separator, value = line.partition(":")
+        key = key.split("[", 1)[0]
+        if separator and key in fields and value and value != "--":
+            group = values.setdefault(key, [])
+            if len(group) < 64:
+                group.append("".join(c if c.isprintable() else " " for c in value)[:240])
+    addresses = values.get("IP4.ADDRESS", []) + values.get("IP6.ADDRESS", [])
+    endpoint = ""
+    if kind == OPENVPN:
+        config = nm("-t", "--escape", "no", "-g", "vpn.data", "connection", "show", "uuid", uuid)
+        remote = re.search(r"(?:^|,\s*)remote\s*=\s*(.+?)(?=,\s*[\w-]+\s*=|\s*$)", config)
+        if remote:
+            endpoint = "".join(c if c.isprintable() else " " for c in remote[1])[:240]
+    return {"details": {
+        "active": True,
+        "interface": tunnel_interface(addresses, next(iter(values.get("GENERAL.IP-IFACE", [])), "")),
+        "endpoint": endpoint,
+        "addresses": addresses,
+        "gateway": values.get("IP4.GATEWAY", []) + values.get("IP6.GATEWAY", []),
+        "dns": values.get("IP4.DNS", []) + values.get("IP6.DNS", []),
+        "domains": values.get("IP4.DOMAIN", []) + values.get("IP6.DOMAIN", []),
+        "routes": values.get("IP4.ROUTE", []) + values.get("IP6.ROUTE", []),
+        "publicRoutes": public_routes(),
+    }}
+
+
 def password_flags(uuid):
     data = nm("-g", "vpn.data", "connection", "show", "uuid", uuid)
     match = re.search(r"(?:^|,\s*)password-flags\s*=\s*(\d+)(?:,|\s*$)", data)
@@ -300,6 +340,10 @@ def main(args):
         return {"profiles": list_profiles()}
     if args.action == "import":
         return import_ovpn(args.file)
+    if args.action == "details":
+        return vpn_details(args.uuid)
+    if args.action == "test-network":
+        return test_network()
     if args.action == "pair":
         with open_client() as keepass:
             write_json(STATE / "keepassxc.json", keepass.associate())
@@ -317,10 +361,10 @@ def main(args):
 def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
-    for name in ("list", "pair"):
+    for name in ("list", "pair", "test-network"):
         actions.add_parser(name)
     actions.add_parser("import").add_argument("file")
-    for name in ("up", "down", "delete"):
+    for name in ("up", "down", "delete", "details"):
         actions.add_parser(name).add_argument("uuid")
     move = actions.add_parser("move")
     move.add_argument("uuid")

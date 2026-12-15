@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import buddy
+import network
 
 
 UUID = "12345678-1234-1234-1234-123456789abc"
@@ -80,6 +81,32 @@ class BuddyTests(unittest.TestCase):
             with self.assertRaisesRegex(buddy.BuddyError, "^profile$"):
                 buddy.main(args)
             nm.assert_called_once()
+
+    def test_details_use_active_tunnel_address_and_only_include_selected_fields(self):
+        routes = {"ipv4": {"device": "wlp6s0", "gateway": "192.0.2.1"}}
+        with patch.object(buddy, "nm", side_effect=[
+            "vpn\n", buddy.OPENVPN, f"{UUID}\n",
+            "GENERAL.IP-IFACE:wlp6s0\nIP4.ADDRESS[1]:198.51.100.8/30\n"
+            "IP4.DNS[1]:198.51.100.1\nIP6.DNS[1]:2001:db8::1\n"
+            "IP4.ROUTE[1]:dst = 198.51.100.0/24, nh = 0.0.0.0\nVPN.CFG:ignored\n",
+            "connection-type = password, remote = vpn.example.invalid:443, password-flags = 2\n",
+        ]), patch.object(network, "ip_json", return_value=[
+            {"ifname": "tun0", "addr_info": [{"local": "198.51.100.8"}]},
+        ]), patch.object(buddy, "public_routes", return_value=routes):
+            details = buddy.vpn_details(UUID)["details"]
+        self.assertEqual(details["interface"], "tun0")
+        self.assertEqual(details["endpoint"], "vpn.example.invalid:443")
+        self.assertEqual(details["dns"], ["198.51.100.1", "2001:db8::1"])
+        self.assertEqual(details["publicRoutes"], routes)
+        self.assertNotIn("ignored", str(details))
+
+    def test_https_probe_distinguishes_dns_failure_from_http_response(self):
+        for returncode, output, kind, status in ((6, "000", "dns", 0), (0, "204", "http", 204)):
+            reply = subprocess.CompletedProcess([], returncode, stdout=output)
+            with patch.object(network.subprocess, "run", return_value=reply) as run:
+                result = network.probe(network.PROBES[0])
+            self.assertEqual((result["result"], result["status"]), (kind, status))
+            self.assertIn("cloudflare-dns.com:443:1.1.1.1", run.call_args.args[0])
 
     def test_saved_password_is_rejected_before_provider_access(self):
         data = buddy.validate_settings("1password", "op://Work/VPN/password")
