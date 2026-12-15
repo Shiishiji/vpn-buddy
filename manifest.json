@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.shiishiji.vpn-buddy",
   "name": "VPN Buddy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Shiishiji",
   "license": "MIT",
   "description": "Manage NetworkManager VPN profiles and connect using your password manager.",

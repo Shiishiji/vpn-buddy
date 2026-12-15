@@ -19,9 +19,12 @@ Ui.BarWidget {
   property string actionError: ""
   property string messageKey: ""
   property string actionName: ""
+  property string actionUuid: ""
   property string editingUuid: ""
   property string provider: "networkmanager"
   readonly property bool connected: profiles.some(profile => profile.state === "activated")
+  readonly property bool connecting: actionName === "up" || profiles.some(profile => profile.state === "activating")
+  readonly property bool disconnecting: actionName === "down" || profiles.some(profile => profile.state === "deactivating")
   readonly property bool busy: actionName !== ""
 
   function close() { popupOpen = false }
@@ -36,6 +39,7 @@ Ui.BarWidget {
     actionError = ""
     messageKey = ""
     actionName = args[0]
+    actionUuid = actionName === "up" || actionName === "down" ? args[1] : ""
     action.command = ["python3", "-B", helper].concat(args)
     action.running = true
   }
@@ -55,13 +59,22 @@ Ui.BarWidget {
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  Ui.WidgetButton {
+  Ui.BarIconButton {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.connected ? "󰌾" : "󰦝"
-    active: root.connected
-    tooltipText: strings.t(root.connected ? "barConnected" : "title")
+    iconComponent: Component {
+      VpnIcon {
+        ink: button.foreground
+        locked: root.connected
+        working: root.connecting || root.disconnecting
+      }
+    }
+    tooltipText: {
+      if (root.connecting) return strings.t("working.up")
+      if (root.disconnecting) return strings.t("working.down")
+      return strings.t(root.connected ? "barConnected" : "title")
+    }
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.LeftButton) root.popupOpen = !root.popupOpen
     }
@@ -111,6 +124,7 @@ Ui.BarWidget {
         root.messageKey = root.actionName === "pair" ? "paired" : "imported"
       }
       root.actionName = ""
+      root.actionUuid = ""
       root.refresh()
     }
   }
@@ -199,8 +213,11 @@ Ui.BarWidget {
             id: row
             required property var modelData
             readonly property bool isActive: modelData.state === "activated"
-            readonly property bool isTransitioning: modelData.state === "activating" ||
-                                                     modelData.state === "deactivating"
+            readonly property bool isConnecting: modelData.state === "activating" ||
+                                                 (root.actionUuid === modelData.uuid && root.actionName === "up")
+            readonly property bool isDisconnecting: modelData.state === "deactivating" ||
+                                                    (root.actionUuid === modelData.uuid && root.actionName === "down")
+            readonly property bool isTransitioning: isConnecting || isDisconnecting
             Layout.fillWidth: true
 
             ColumnLayout {
@@ -217,7 +234,8 @@ Ui.BarWidget {
                 elide: Text.ElideRight
                 font.pixelSize: Commons.Style.font.caption
                 text: strings.t("profileInfo").arg(row.modelData.backend).arg(
-                  strings.t(row.isTransitioning ? "transitioning" : (row.isActive ? "connected" : "disconnected")))
+                  strings.t(row.isConnecting ? "working.up" : row.isDisconnecting ? "working.down" :
+                            row.isActive ? "connected" : "disconnected"))
               }
             }
             ActionButton {
@@ -228,6 +246,8 @@ Ui.BarWidget {
             }
             ActionButton {
               text: strings.t(row.isActive ? "disconnect" : "connect")
+              iconText: row.isTransitioning ? "󰝲" : ""
+              iconSpinning: row.isTransitioning
               enabled: !root.busy && !row.isTransitioning
               onClicked: root.runAction([row.isActive ? "down" : "up", row.modelData.uuid])
             }
