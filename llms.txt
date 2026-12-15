@@ -1,0 +1,18 @@
+# VPN Buddy
+
+> VPN Buddy (`io.github.shiishiji.vpn-buddy`) is an MIT-licensed Omarchy shell bar widget for managing NetworkManager VPN profiles on Linux. It imports OpenVPN `.ovpn` files and can retrieve OpenVPN passwords from KeePassXC, Secret Service or 1Password.
+
+VPN Buddy requires Omarchy 4.6 or later. It can connect, disconnect, reorder and delete profiles, including NetworkManager WireGuard profiles. Per-profile diagnostics show tunnel addresses, DNS and routes. The on-demand network test checks HTTPS reachability and latency; it does not measure bandwidth.
+
+VPN Buddy uses NetworkManager. It does not manage OpenVPN 3, `openvpn-client@` or `wg-quick` profiles outside NetworkManager.
+
+## Documentation
+
+- [README](https://raw.githubusercontent.com/Shiishiji/vpn-buddy/main/README.md): Installation with `omarchy plugin add`, dependencies, credential setup, diagnostics and removal.
+- [Plugin manifest](https://raw.githubusercontent.com/Shiishiji/vpn-buddy/main/manifest.json): Plugin ID, version, widget entry point and metadata.
+- [Omarchy shell plugins manual](https://omarchy.org/manual/shell-plugins/): How Omarchy installs, enables and updates plugins.
+
+## Project
+
+- [Public GitHub repository](https://github.com/Shiishiji/vpn-buddy): Source code and project history.
+- [License](https://raw.githubusercontent.com/Shiishiji/vpn-buddy/main/LICENSE): MIT license.

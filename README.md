@@ -4,6 +4,8 @@ An Omarchy bar widget for importing OpenVPN configs and managing NetworkManager
 VPN profiles. Pick a credential source for each OpenVPN profile: NetworkManager,
 KeePassXC, Secret Service or 1Password.
 
+[llms.txt](llms.txt) is a short documentation index for AI assistants.
+
 ## Install
 
 ```sh
