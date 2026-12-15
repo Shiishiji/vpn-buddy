@@ -1,3 +1,4 @@
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -9,6 +10,8 @@ import buddy
 
 
 UUID = "12345678-1234-1234-1234-123456789abc"
+BETA = "22345678-1234-1234-1234-123456789abc"
+EXTRA = "32345678-1234-1234-1234-123456789abc"
 
 
 class BuddyTests(unittest.TestCase):
@@ -16,7 +19,8 @@ class BuddyTests(unittest.TestCase):
         malicious_name = '<img src="https://example.invalid/x">: demo'
         with patch.object(buddy, "nm", side_effect=[
             f"{UUID}:vpn:{malicious_name}\n", f"{UUID}:activated\n", buddy.OPENVPN,
-        ]), patch.object(buddy, "settings", return_value=buddy.DEFAULT):
+        ]), patch.object(buddy, "settings", return_value=buddy.DEFAULT), \
+             patch.object(buddy, "order_ranks", return_value={}):
             profile, = buddy.list_profiles()
 
         self.assertEqual(profile["uuid"], UUID)
@@ -29,6 +33,53 @@ class BuddyTests(unittest.TestCase):
         self.assertIn("Label {\n                Layout.fillWidth: true\n"
                       "                elide: Text.ElideRight\n"
                       "                text: row.modelData.name", widget)
+        self.assertIn('text: root.removalTarget ? strings.t("deletePrompt").arg(root.removalTarget.name)', widget)
+
+    def test_move_persists_order_by_uuid_and_appends_new_profiles(self):
+        profiles = {UUID: "Alpha", BETA: "Beta"}
+
+        def fake_nm(*args, **kwargs):
+            if "--active" in args:
+                return ""
+            self.assertIn("UUID,TYPE,NAME", args)
+            return "".join(f"{uuid}:wireguard:{name}\n" for uuid, name in profiles.items())
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(buddy, "STATE", Path(directory)), \
+             patch.object(buddy, "nm", side_effect=fake_nm):
+            move = argparse.Namespace(action="move", uuid=BETA, direction="up")
+            buddy.main(move)
+            buddy.main(move)  # Already first.
+            profiles[BETA] = "Renamed"
+            profiles[EXTRA] = "Aardvark"
+            self.assertEqual([p["uuid"] for p in buddy.main(argparse.Namespace(action="list"))["profiles"]],
+                             [BETA, UUID, EXTRA])
+            del profiles[UUID]
+            move.direction = "down"
+            buddy.main(move)
+            self.assertEqual(buddy.order_ranks(), {EXTRA: 0, BETA: 1})
+
+    def test_delete_uses_uuid_and_only_clears_settings_after_success(self):
+        args = argparse.Namespace(action="delete", uuid=UUID)
+        with tempfile.TemporaryDirectory() as directory, patch.object(buddy, "STATE", Path(directory)):
+            path = buddy.profile_path(UUID)
+            buddy.write_json(path, buddy.DEFAULT)
+            with patch.object(buddy, "nm", side_effect=["wireguard", buddy.BuddyError("delete")]):
+                with self.assertRaisesRegex(buddy.BuddyError, "^delete$"):
+                    buddy.main(args)
+            self.assertTrue(path.exists())
+            with patch.object(buddy, "nm", side_effect=["wireguard", ""]) as nm:
+                buddy.main(args)
+                nm.assert_called_with("--wait", "20", "connection", "delete", "uuid", UUID,
+                                      error="delete", timeout=25)
+            self.assertFalse(path.exists())
+
+    def test_delete_rejects_non_vpn_networkmanager_profiles(self):
+        args = argparse.Namespace(action="delete", uuid=UUID)
+        with tempfile.TemporaryDirectory() as directory, patch.object(buddy, "STATE", Path(directory)), \
+             patch.object(buddy, "nm", return_value="802-11-wireless\n") as nm:
+            with self.assertRaisesRegex(buddy.BuddyError, "^profile$"):
+                buddy.main(args)
+            nm.assert_called_once()
 
     def test_saved_password_is_rejected_before_provider_access(self):
         data = buddy.validate_settings("1password", "op://Work/VPN/password")

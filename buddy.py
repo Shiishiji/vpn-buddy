@@ -2,6 +2,7 @@
 """NetworkManager bridge. Stdout carries JSON status, never VPN credentials."""
 
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ PROVIDERS = ("networkmanager", "keepassxc", "secretservice", "1password")
 OPENVPN = "org.freedesktop.NetworkManager.openvpn"
 DEFAULT = {"provider": "networkmanager", "reference": ""}
 MAX_CONFIG = 2 * 1024 * 1024
+MAX_PROFILES = 256
 
 
 class BuddyError(Exception):
@@ -48,11 +50,11 @@ def nm(*args, error="networkmanager", **kwargs):
     return command(["nmcli", *args], error, **kwargs).decode()
 
 
-def read_json(path, default):
+def read_json(path, default, *, limit=8192):
     try:
         with path.open("rb") as file:
-            data = file.read(8193)
-        if len(data) > 8192:
+            data = file.read(limit + 1)
+        if len(data) > limit:
             raise ValueError
         value = json.loads(data)
         if not isinstance(value, dict):
@@ -111,6 +113,18 @@ def validate_settings(provider, reference):
     return {"provider": provider, "reference": reference if provider != "secretservice" else ""}
 
 
+def order_ranks():
+    try:
+        order = read_json(STATE / "order.json", {}, limit=MAX_PROFILES * 40 + 64).get("order", [])
+    except BuddyError:
+        return {}
+    if not isinstance(order, list):
+        return {}
+    uuids = (uuid for uuid in order[:MAX_PROFILES]
+             if isinstance(uuid, str) and re.fullmatch(UUID, uuid))
+    return {uuid: index for index, uuid in enumerate(dict.fromkeys(uuids))}
+
+
 def list_profiles():
     rows = nm("-t", "--escape", "no", "-f", "UUID,TYPE,NAME", "connection", "show")
     active = nm("-t", "-f", "UUID,STATE", "connection", "show", "--active")
@@ -135,7 +149,22 @@ def list_profiles():
             "backend": service.rsplit(".", 1)[-1][:32] if service else kind,
             "state": state, "openvpn": service == OPENVPN, **data,
         })
-    return sorted(profiles, key=lambda profile: profile["name"].casefold())[:256]
+    ranks = order_ranks()
+    return sorted(profiles, key=lambda profile: (
+        ranks.get(profile["uuid"], MAX_PROFILES), profile["name"].casefold(), profile["uuid"],
+    ))[:MAX_PROFILES]
+
+
+def move_profile(uuid, direction):
+    profile_path(uuid)
+    order = [profile["uuid"] for profile in list_profiles()]
+    if uuid not in order:
+        raise BuddyError("profile")
+    current = order.index(uuid)
+    target = current + (-1 if direction == "up" else 1)
+    if 0 <= target < len(order):
+        order[current], order[target] = order[target], order[current]
+        write_json(STATE / "order.json", {"order": order})
 
 
 def get_type(uuid):
@@ -244,6 +273,28 @@ def activate(uuid, data):
            pass_fds=(fd,))
 
 
+def manage_profile(args):
+    # Widgets on different screens may edit the same list at the same time.
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (STATE / ".profiles.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.action == "move":
+            move_profile(args.uuid, args.direction)
+        elif args.action == "delete":
+            get_type(args.uuid)
+            nm("--wait", "20", "connection", "delete", "uuid", args.uuid, error="delete", timeout=25)
+            try:
+                profile_path(args.uuid).unlink(missing_ok=True)
+            except OSError:
+                return {"warning": "delete_cleanup"}
+        else:
+            if get_type(args.uuid) != OPENVPN:
+                raise BuddyError("profile")
+            data = validate_settings(args.provider, args.reference)
+            write_json(profile_path(args.uuid), data)
+    return {}
+
+
 def main(args):
     if args.action == "list":
         return {"profiles": list_profiles()}
@@ -253,13 +304,10 @@ def main(args):
         with open_client() as keepass:
             write_json(STATE / "keepassxc.json", keepass.associate())
         return {}
+    if args.action in ("move", "delete", "configure"):
+        return manage_profile(args)
     kind = get_type(args.uuid)
-    if args.action == "configure":
-        if kind != OPENVPN:
-            raise BuddyError("profile")
-        data = validate_settings(args.provider, args.reference)
-        write_json(profile_path(args.uuid), data)
-    elif args.action == "down":
+    if args.action == "down":
         nm("--wait", "20", "connection", "down", "uuid", args.uuid, error="disconnect", timeout=25)
     else:
         activate(args.uuid, settings(args.uuid) if kind == OPENVPN else DEFAULT)
@@ -272,11 +320,15 @@ def cli():
     for name in ("list", "pair"):
         actions.add_parser(name)
     actions.add_parser("import").add_argument("file")
-    for name in ("up", "down", "configure"):
-        action = actions.add_parser(name)
-        action.add_argument("uuid")
-    action.add_argument("provider", choices=PROVIDERS)
-    action.add_argument("reference", nargs="?", default="")
+    for name in ("up", "down", "delete"):
+        actions.add_parser(name).add_argument("uuid")
+    move = actions.add_parser("move")
+    move.add_argument("uuid")
+    move.add_argument("direction", choices=("up", "down"))
+    configure = actions.add_parser("configure")
+    configure.add_argument("uuid")
+    configure.add_argument("provider", choices=PROVIDERS)
+    configure.add_argument("reference", nargs="?", default="")
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:

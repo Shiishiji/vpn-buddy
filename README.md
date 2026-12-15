@@ -30,6 +30,10 @@ uses your desktop's existing NetworkManager permissions.
   is configured in the NetworkManager profile, or defaults to your Linux user.
   **Connect in terminal** uses `nmcli --ask` for manual entry, including prompts
   supported by your installed NetworkManager OpenVPN plugin.
+- **Manage** lets you move profiles up or down. VPN Buddy remembers the order
+  across restarts. **Delete** removes the selected profile from NetworkManager
+  after confirmation. It leaves the original `.ovpn` file and any password
+  manager entry in place.
 - VPN Buddy also lists NetworkManager WireGuard and other NetworkManager VPN
   profiles. External password providers apply only to OpenVPN. OpenVPN 3,
   `openvpn-client@`, and `wg-quick` profiles outside NetworkManager aren't listed.
@@ -74,7 +78,7 @@ field (for example `op://Work/Office VPN/password`). Approve any access prompt
 in 1Password. A session configured only in a terminal won't be inherited by
 the running shell.
 
-VPN Buddy saves provider choices, references and KeePassXC pairing metadata in
+VPN Buddy saves profile order, provider choices, references and KeePassXC pairing metadata in
 `${XDG_STATE_HOME:-$HOME/.local/state}/vpn-buddy`. Retrieved passwords pass to
 `nmcli` via an anonymous memory file, without being passed through QML, command
 arguments, environment variables, or persistent plugin settings. The widget

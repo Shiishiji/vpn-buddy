@@ -22,6 +22,8 @@ Ui.BarWidget {
   property string actionUuid: ""
   property string editingUuid: ""
   property string provider: "networkmanager"
+  property bool managing: false
+  property var removalTarget: null
   readonly property bool connected: profiles.some(profile => profile.state === "activated")
   readonly property bool connecting: actionName === "up" || profiles.some(profile => profile.state === "activating")
   readonly property bool disconnecting: actionName === "down" || profiles.some(profile => profile.state === "deactivating")
@@ -81,9 +83,13 @@ Ui.BarWidget {
   }
 
   Component.onCompleted: refresh()
-  onPopupOpenChanged: if (popupOpen) {
-    refresh()
-    if (!monitor.running) monitor.running = true
+  onPopupOpenChanged: {
+    if (popupOpen) {
+      refresh()
+      if (!monitor.running) monitor.running = true
+    } else {
+      removalTarget = null
+    }
   }
 
   Process {
@@ -122,6 +128,10 @@ Ui.BarWidget {
         root.messageKey = "saved"
       } else if (root.actionName === "pair" || root.actionName === "import") {
         root.messageKey = root.actionName === "pair" ? "paired" : "imported"
+      } else if (root.actionName === "delete") {
+        root.removalTarget = null
+        root.actionError = reply.warning || ""
+        root.messageKey = "deleted"
       }
       root.actionName = ""
       root.actionUuid = ""
@@ -182,6 +192,18 @@ Ui.BarWidget {
             font.bold: true
           }
           ActionButton {
+            visible: root.editingUuid === "" && !root.removalTarget &&
+                     (root.managing || root.profiles.length > 0)
+            text: strings.t(root.managing ? "done" : "manage")
+            enabled: !root.busy
+            onClicked: {
+              root.managing = !root.managing
+              root.actionError = ""
+              root.messageKey = ""
+            }
+          }
+          ActionButton {
+            visible: !root.managing && root.editingUuid === ""
             text: strings.t("import")
             enabled: !root.busy
             onClicked: filePicker.open()
@@ -208,10 +230,11 @@ Ui.BarWidget {
         }
 
         Repeater {
-          model: root.editingUuid === "" ? root.profiles : []
+          model: root.editingUuid === "" && !root.removalTarget ? root.profiles : []
           delegate: RowLayout {
             id: row
             required property var modelData
+            required property int index
             readonly property bool isActive: modelData.state === "activated"
             readonly property bool isConnecting: modelData.state === "activating" ||
                                                  (root.actionUuid === modelData.uuid && root.actionName === "up")
@@ -239,17 +262,75 @@ Ui.BarWidget {
               }
             }
             ActionButton {
-              visible: row.modelData.openvpn
+              visible: !root.managing && row.modelData.openvpn
               enabled: !root.busy
               text: strings.t("credentials")
               onClicked: root.edit(row.modelData)
             }
             ActionButton {
+              visible: !root.managing
               text: strings.t(row.isActive ? "disconnect" : "connect")
               iconText: row.isTransitioning ? "󰝲" : ""
               iconSpinning: row.isTransitioning
               enabled: !root.busy && !row.isTransitioning
               onClicked: root.runAction([row.isActive ? "down" : "up", row.modelData.uuid])
+            }
+            ActionButton {
+              visible: root.managing
+              text: "↑"
+              tooltipText: strings.t("moveUp")
+              enabled: !root.busy && !listing.running && row.index > 0
+              onClicked: root.runAction(["move", row.modelData.uuid, "up"])
+            }
+            ActionButton {
+              visible: root.managing
+              text: "↓"
+              tooltipText: strings.t("moveDown")
+              enabled: !root.busy && !listing.running && row.index + 1 < root.profiles.length
+              onClicked: root.runAction(["move", row.modelData.uuid, "down"])
+            }
+            ActionButton {
+              visible: root.managing
+              text: strings.t("delete")
+              enabled: !root.busy && !row.isTransitioning
+              onClicked: {
+                root.actionError = ""
+                root.messageKey = ""
+                root.removalTarget = row.modelData
+              }
+            }
+          }
+        }
+
+        ColumnLayout {
+          Layout.fillWidth: true
+          visible: root.removalTarget !== null
+          spacing: Commons.Style.spacing.rowGap
+
+          Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            font.bold: true
+            text: root.removalTarget ? strings.t("deletePrompt").arg(root.removalTarget.name) : ""
+          }
+          Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: strings.t("deleteWarning")
+          }
+          RowLayout {
+            Layout.fillWidth: true
+            ActionButton {
+              text: strings.t("cancel")
+              enabled: !root.busy
+              onClicked: { root.removalTarget = null; root.actionError = "" }
+            }
+            Item { Layout.fillWidth: true }
+            ActionButton {
+              text: strings.t("delete")
+              foreground: Commons.Color.urgent
+              enabled: !root.busy && root.removalTarget !== null
+              onClicked: root.runAction(["delete", root.removalTarget.uuid])
             }
           }
         }
